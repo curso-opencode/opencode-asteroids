@@ -72,11 +72,13 @@ const SS_SPAWN_CHANCE     = 0.25;   // probabilidad por intento
 const SS_MAX_ALIVE        = 1;
 const SS_COLOR            = '#5affd4';   // turquesa
 
-// ── Power-up Velocity ──────────────────────────────────────────────────────────
+// ── Power-ups ──────────────────────────────────────────────────────────────────
 const POWERUP_DROP_CHANCE = 0.10;  // probabilidad de drop al destruir un asteroide
 const POWERUP_TTL         = 8;     // lifetime del pickup sin recoger (s)
 const VELOCITY_DURATION   = 5;     // duración del efecto al recoger (s)
 const VELOCITY_THRUST_MULT = 2;    // multiplicador de empuje
+const SHIELD_MAX_HITS     = 3;     // cargas que otorga el pickup de escudo
+const SHIELD_COLOR        = '#5dff7a';   // verde; el cian ya lo usa Velocity
 
 class Asteroid {
   constructor(x, y, size = 3) {
@@ -214,15 +216,16 @@ class ShootingStar extends Asteroid {
   }
 }
 
-// ── PowerUp (Velocity) ────────────────────────────────────────────────────────
+// ── PowerUp (Velocity / Shield) ───────────────────────────────────────────────
 class PowerUp {
-  constructor(x, y) {
+  constructor(x, y, type = 'velocity') {
     this.x      = x;
     this.y      = y;
     this.radius = 14;
     this.ttl    = POWERUP_TTL;
     this.dead   = false;
-    this.type   = 'velocity';
+    this.type   = type;
+    this.color  = type === 'shield' ? SHIELD_COLOR : '#0ff';
 
     const angle = rand(0, Math.PI * 2);
     const speed = rand(20, 50);
@@ -244,23 +247,37 @@ class PowerUp {
     ctx.save();
     ctx.translate(this.x, this.y);
 
-    // Halo cian
-    ctx.strokeStyle = '#0ff';
+    // Halo
+    ctx.strokeStyle = this.color;
     ctx.lineWidth   = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Marca de velocidad: rayo estilizado
-    ctx.strokeStyle = '#0ff';
+    // Marca según tipo
+    ctx.strokeStyle = this.color;
     ctx.lineWidth   = 2;
     ctx.lineJoin    = 'round';
-    ctx.beginPath();
-    ctx.moveTo( 3, -8);
-    ctx.lineTo(-3,  1);
-    ctx.lineTo( 1,  1);
-    ctx.lineTo(-3,  8);
-    ctx.stroke();
+    if (this.type === 'shield') {
+      // Silueta de escudo
+      ctx.beginPath();
+      ctx.moveTo( 0, -8);
+      ctx.lineTo( 7, -5);
+      ctx.lineTo( 7,  3);
+      ctx.lineTo( 0,  8);
+      ctx.lineTo(-7,  3);
+      ctx.lineTo(-7, -5);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      // Rayo estilizado (velocity)
+      ctx.beginPath();
+      ctx.moveTo( 3, -8);
+      ctx.lineTo(-3,  1);
+      ctx.lineTo( 1,  1);
+      ctx.lineTo(-3,  8);
+      ctx.stroke();
+    }
 
     ctx.restore();
   }
@@ -282,6 +299,7 @@ class Ship {
     this.shootCooldown = 0;
     this.dead          = false;
     this.velocityTimer = 0;
+    this.shieldHits    = 0;
   }
 
   update(dt) {
@@ -338,6 +356,19 @@ class Ship {
       ctx.lineWidth   = 2;
       ctx.beginPath();
       ctx.arc(0, 0, this.radius + 6 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth   = 1.5;
+    }
+
+    // Anillo de escudo: se atenúa conforme se agotan las cargas
+    if (this.shieldHits > 0) {
+      const pulse = 1 + Math.sin(performance.now() / 110) * 0.12;
+      const alpha = 0.30 + 0.50 * (this.shieldHits / SHIELD_MAX_HITS);
+      ctx.strokeStyle = `rgba(93, 255, 122, ${alpha.toFixed(2)})`;
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 8 * pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = '#fff';
       ctx.lineWidth   = 1.5;
@@ -445,9 +476,25 @@ function explode(x, y, count = 8) {
   for (let i = 0; i < count; i++) particles.push(new Particle(x, y));
 }
 
+function spawnRandomPowerUp(x, y) {
+  if (powerups.length > 0) return;
+  if (Math.random() >= POWERUP_DROP_CHANCE) return;
+  const type = Math.random() < 0.5 ? 'velocity' : 'shield';
+  powerups.push(new PowerUp(x, y, type));
+}
+
+function destroyAsteroid(a, outSplits) {
+  a.dead = true;
+  score += a.points ?? POINTS[a.size];
+  explode(a.x, a.y, a.size * 5);
+  spawnRandomPowerUp(a.x, a.y);
+  if (outSplits) outSplits.push(...a.split());
+}
+
 function killShip() {
   explode(ship.x, ship.y, 14);
   ship.dead = true;
+  ship.shieldHits = 0;
   lives--;
   if (lives <= 0) {
     state = 'gameover';
@@ -496,12 +543,7 @@ function update(dt) {
     for (const a of asteroids) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
-        a.dead = true;
-        score += a.points ?? POINTS[a.size];
-        explode(a.x, a.y, a.size * 5);
-        if (powerups.length === 0 && Math.random() < POWERUP_DROP_CHANCE)
-          powerups.push(new PowerUp(a.x, a.y));
-        newAsteroids.push(...a.split());
+        destroyAsteroid(a, newAsteroids);
       }
     }
   }
@@ -510,19 +552,27 @@ function update(dt) {
 
   // Nave vs asteroide
   if (ship.invincible <= 0) {
+    const shieldSplits = [];
     for (const a of asteroids) {
       if (dist(ship, a) < ship.radius + a.radius * 0.82) {
-        killShip();
+        if (ship.shieldHits > 0) {
+          ship.shieldHits--;
+          destroyAsteroid(a, shieldSplits);
+        } else {
+          killShip();
+        }
         break;
       }
     }
+    asteroids = asteroids.filter(a => !a.dead).concat(shieldSplits);
   }
 
   // Nave vs power-up
   for (const p of powerups) {
     if (!p.dead && dist(ship, p) < ship.radius + p.radius) {
       p.dead = true;
-      ship.velocityTimer = VELOCITY_DURATION;
+      if (p.type === 'shield') ship.shieldHits    = SHIELD_MAX_HITS;
+      else                     ship.velocityTimer = VELOCITY_DURATION;
       explode(p.x, p.y, 10);
     }
   }
@@ -571,11 +621,19 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
+  let py = 46;
   if (ship.velocityTimer > 0) {
     ctx.fillStyle = '#0ff';
     ctx.font      = '15px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`VELOCITY ${ship.velocityTimer.toFixed(1)}s`, 14, 46);
+    ctx.fillText(`VELOCITY ${ship.velocityTimer.toFixed(1)}s`, 14, py);
+    py += 20;
+  }
+  if (ship.shieldHits > 0) {
+    ctx.fillStyle = SHIELD_COLOR;
+    ctx.font      = '15px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`ESCUDO ${ship.shieldHits}/${SHIELD_MAX_HITS}`, 14, py);
   }
 }
 
