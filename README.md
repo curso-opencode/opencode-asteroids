@@ -24,11 +24,12 @@ Luego visita `http://localhost:3000`.
 
 ## Controles
 
-| Tecla     | Acción     |
-| --------- | ---------- |
-| `←` `→`   | Rotar nave |
-| `↑`       | Propulsar  |
-| `Espacio` | Disparar   |
+| Tecla     | Acción                |
+| --------- | --------------------- |
+| `←` `→`   | Rotar nave            |
+| `↑`       | Propulsar             |
+| `Espacio` | Disparar              |
+| `S`       | Cambiar skin de nave  |
 
 ## Puntuación
 
@@ -43,3 +44,9 @@ Luego visita `http://localhost:3000`.
 - 3 vidas con invencibilidad temporal al reaparecer (parpadeo)
 - Asteroides se parten en fragmentos más pequeños al ser destruidos
 - Partículas de explosión al destruir asteroides
+- Estrella fugaz: asteroide especial turquesa de aparición ocasional que cruza la pantalla a gran velocidad (200 puntos)
+- Power-ups que sueltan los asteroides al destruirse:
+  - **Velocity** (cian): duplica el empuje durante unos segundos
+  - **Shield** (verde): otorga 3 cargas de escudo que absorben impactos y destruyen el asteroide causante
+  - **Triple-Shot** (amarillo): dispara tres balas en fila durante unos segundos
+- Skins de nave intercambiables con `S` (5 diseños), con persistencia en `localStorage`
