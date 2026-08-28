@@ -62,6 +62,16 @@ const RADII  = [0, 16, 30, 50];   // por tamaño 1, 2, 3
 const SPEEDS = [0, 85, 55, 32];   // velocidad base por tamaño
 const POINTS = [0, 100, 50, 20];  // puntos por tamaño
 
+// ── Shooting Star (asteroide especial) ────────────────────────────────────────
+const SHOOTINGSTAR_SPEED  = 280;    // px/s, ~3x el asteroide más rápido
+const SHOOTINGSTAR_TTL    = 6;      // s, fallback si no sale de pantalla
+const SHOOTINGSTAR_POINTS = 200;    // bonus
+const SHOOTINGSTAR_RADIUS = 12;
+const SS_SPAWN_INTERVAL   = 10;     // s entre intentos de spawn
+const SS_SPAWN_CHANCE     = 0.25;   // probabilidad por intento
+const SS_MAX_ALIVE        = 1;
+const SS_COLOR            = '#5affd4';   // turquesa
+
 // ── Power-up Velocity ──────────────────────────────────────────────────────────
 const POWERUP_DROP_CHANCE = 0.10;  // probabilidad de drop al destruir un asteroide
 const POWERUP_TTL         = 8;     // lifetime del pickup sin recoger (s)
@@ -84,6 +94,10 @@ class Asteroid {
     this.rot = rand(0, Math.PI * 2);
 
     // Polígono irregular
+    this.buildVerts();
+  }
+
+  buildVerts() {
     const n = randInt(8, 13);
     this.verts = [];
     for (let i = 0; i < n; i++) {
@@ -112,6 +126,82 @@ class Asteroid {
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rot);
     ctx.strokeStyle = '#fff';
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    ctx.moveTo(this.verts[0][0], this.verts[0][1]);
+    for (let i = 1; i < this.verts.length; i++)
+      ctx.lineTo(this.verts[i][0], this.verts[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ── Shooting Star (asteroide especial) ────────────────────────────────────────
+class ShootingStar extends Asteroid {
+  constructor() {
+    // Borde de entrada aleatorio + ángulo hacia el centro ±60°
+    const side  = randInt(0, 3);            // 0=izq 1=der 2=arriba 3=abajo
+    const m     = 30;
+    let x, y, base;
+    if      (side === 0) { x = -m;     y = rand(0, H); base = 0; }
+    else if (side === 1) { x = W + m;  y = rand(0, H); base = Math.PI; }
+    else if (side === 2) { x = rand(0, W); y = -m;     base = Math.PI / 2; }
+    else                 { x = rand(0, W); y = H + m;  base = -Math.PI / 2; }
+
+    super(x, y, 1);
+
+    const angle = base + rand(-Math.PI / 3, Math.PI / 3);
+    const speed = SHOOTINGSTAR_SPEED + rand(-20, 20);
+    this.vx        = Math.cos(angle) * speed;
+    this.vy        = Math.sin(angle) * speed;
+    this.radius    = SHOOTINGSTAR_RADIUS;
+    this.rotSpeed  = rand(-3, 3);
+    this.ttl       = SHOOTINGSTAR_TTL;
+    this.points    = SHOOTINGSTAR_POINTS;
+    this.buildVerts();   // reconstruye el polígono al radio correcto
+  }
+
+  update(dt) {
+    // Sin wrap: atraviesa la pantalla una sola vez
+    this.x   += this.vx * dt;
+    this.y   += this.vy * dt;
+    this.rot += this.rotSpeed * dt;
+    this.ttl -= dt;
+    const m = 60;
+    if (this.ttl <= 0 ||
+        this.x < -m || this.x > W + m || this.y < -m || this.y > H + m)
+      this.dead = true;
+  }
+
+  split() { return []; }   // no se divide al morir
+
+  draw() {
+    // Estela: gradiente desde el núcleo hacia atrás según la velocidad
+    const len = 34;
+    const ang = Math.atan2(this.vy, this.vx);
+    const bx  = this.x - Math.cos(ang) * len;
+    const by  = this.y - Math.sin(ang) * len;
+    const grad = ctx.createLinearGradient(this.x, this.y, bx, by);
+    grad.addColorStop(0, SS_COLOR);
+    grad.addColorStop(1, 'rgba(90, 255, 212, 0)');
+
+    ctx.save();
+    ctx.strokeStyle = grad;
+    ctx.lineWidth   = 3;
+    ctx.lineCap     = 'round';
+    ctx.beginPath();
+    ctx.moveTo(this.x, this.y);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.restore();
+
+    // Núcleo poligonal turquesa
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.rot);
+    ctx.strokeStyle = SS_COLOR;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
     ctx.beginPath();
@@ -311,6 +401,7 @@ class Particle {
 // ── Estado del juego ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles, powerups;
 let score, lives, level;
+let ssTimer;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
 
@@ -336,6 +427,7 @@ function initGame() {
   lives  = 3;
   level  = 1;
   state  = 'playing';
+  ssTimer = 0;
   spawnAsteroids(4);
 }
 
@@ -344,6 +436,7 @@ function nextLevel() {
   bullets   = [];
   particles = [];
   powerups  = [];
+  ssTimer   = 0;
   ship.reset();
   spawnAsteroids(3 + level);
 }
@@ -404,7 +497,7 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        score += POINTS[a.size];
+        score += a.points ?? POINTS[a.size];
         explode(a.x, a.y, a.size * 5);
         if (powerups.length === 0 && Math.random() < POWERUP_DROP_CHANCE)
           powerups.push(new PowerUp(a.x, a.y));
@@ -432,6 +525,15 @@ function update(dt) {
       ship.velocityTimer = VELOCITY_DURATION;
       explode(p.x, p.y, 10);
     }
+  }
+
+  // Spawn ocasional de Shooting Star
+  ssTimer += dt;
+  if (ssTimer >= SS_SPAWN_INTERVAL) {
+    ssTimer = 0;
+    const alive = asteroids.filter(a => a instanceof ShootingStar).length;
+    if (alive < SS_MAX_ALIVE && Math.random() < SS_SPAWN_CHANCE)
+      asteroids.push(new ShootingStar());
   }
 
   // Nivel completado
