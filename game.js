@@ -65,6 +65,14 @@ const SKINS = [
     shape: [[12, -6], [16, 0], [12, 6], [-12, 9], [-7, 0], [-12, -9]],
     detail: [[[2, -4], [10, 0], [2, 4]]],
   },
+  {
+    name:  'MORADA',
+    stroke: '#a020f0',
+    flame:  'rgba(160, 32, 240, 0.85)',
+    shape: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    scale: 2,
+    pointsMult: 2,
+  },
 ];
 
 let skinIndex = 0;
@@ -372,6 +380,10 @@ class PowerUp {
 class Ship {
   constructor() { this.reset(); }
 
+  get hitRadius() {
+    return this.radius * (SKINS[skinIndex].scale || 1);
+  }
+
   reset() {
     this.x      = W / 2;
     this.y      = H / 2;
@@ -418,7 +430,7 @@ class Ship {
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
-    const NOSE = 21;
+    const NOSE = 21 * (SKINS[skinIndex].scale || 1);
     if (this.tripleTimer <= 0) {
       const ox = this.x + Math.cos(this.angle) * NOSE;
       const oy = this.y + Math.sin(this.angle) * NOSE;
@@ -445,6 +457,8 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
+    const sc = skin.scale || 1;
+    if (sc !== 1) ctx.scale(sc, sc);
     ctx.strokeStyle = skin.stroke;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
@@ -594,7 +608,7 @@ function spawnRandomPowerUp(x, y) {
 
 function destroyAsteroid(a, outSplits) {
   a.dead = true;
-  score += a.points ?? POINTS[a.size];
+  score += (a.points ?? POINTS[a.size]) * (SKINS[skinIndex].pointsMult || 1);
   explode(a.x, a.y, a.size * 5);
   spawnRandomPowerUp(a.x, a.y);
   if (outSplits) outSplits.push(...a.split());
@@ -666,7 +680,7 @@ function update(dt) {
   if (ship.invincible <= 0) {
     const shieldSplits = [];
     for (const a of asteroids) {
-      if (dist(ship, a) < ship.radius + a.radius * 0.82) {
+        if (dist(ship, a) < ship.hitRadius + a.radius * 0.82) {
         if (ship.shieldHits > 0) {
           ship.shieldHits--;
           destroyAsteroid(a, shieldSplits);
@@ -681,7 +695,7 @@ function update(dt) {
 
   // Nave vs power-up
   for (const p of powerups) {
-    if (!p.dead && dist(ship, p) < ship.radius + p.radius) {
+    if (!p.dead && dist(ship, p) < ship.hitRadius + p.radius) {
       p.dead = true;
       if      (p.type === 'shield') ship.shieldHits    = SHIELD_MAX_HITS;
       else if (p.type === 'triple') ship.tripleTimer   = TRIPLE_DURATION;
@@ -723,7 +737,14 @@ function drawHUD() {
   ctx.font = '15px monospace';
 
   ctx.textAlign = 'left';
-  ctx.fillText(`SCORE  ${score}`, 14, 26);
+  const scoreText = `SCORE  ${score}`;
+  ctx.fillText(scoreText, 14, 26);
+  const pMult = SKINS[skinIndex].pointsMult || 1;
+  if (pMult > 1) {
+    ctx.fillStyle = SKINS[skinIndex].stroke;
+    ctx.fillText(`  ×${pMult}`, 14 + ctx.measureText(scoreText).width, 26);
+    ctx.fillStyle = '#fff';
+  }
 
   ctx.textAlign = 'center';
   ctx.fillText(`NIVEL ${level}`, W / 2, 26);
